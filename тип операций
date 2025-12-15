@@ -1,0 +1,560 @@
+Мы уже рассмотрели несколько типов операций (Seq Scan, Index Scan, Bitmap Index Scan, Bitmap Heap Scan). Давайте расширим список и рассмотрим другие частые операции в планах выполнения PostgreSQL.
+
+Другие типы операций (узлов) в планах выполнения:
+1. Index Only Scan
+Что делает: Данные полностью берутся из индекса, без обращения к таблице (heap).
+
+Когда используется: Когда все запрашиваемые столбцы есть в индексе.
+
+Пример: CREATE INDEX idx ON employees (age); и запрос SELECT age FROM employees WHERE age = 30;
+
+2. Nested Loop
+Что делает: Для каждой строки из внешнего (левого) набора ищет подходящие строки во внутреннем (правом) наборе. Это как вложенный цикл.
+
+Когда используется: Когда один из наборов данных очень мал (например, после фильтрации по уникальному ключу) и второй набор имеет индекс для быстрого поиска.
+
+Пример:
+
+text
+Nested Loop  (cost=0.29..16.38 rows=1 width=64)
+  ->  Index Scan using employees_pkey on employees e  (cost=0.29..8.31 rows=1 width=36)
+        Index Cond: (id = 1)
+  ->  Seq Scan on departments d  (cost=0.00..8.00 rows=1 width=28)
+        Filter: (d.id = e.department_id)
+3. Hash Join
+Что делает: Строит хэш-таблицу по одному набору данных (обычно меньшему), затем прогоняет второй набор через эту хэш-таблицу для поиска совпадений.
+
+Когда используется: Часто для соединения больших таблиц, когда нет индексов для соединения или когда индексы не эффективны (например, при соединении по неиндексированным полям).
+
+Пример:
+
+text
+Hash Join  (cost=22.50..45.00 rows=1000 width=64)
+  Hash Cond: (e.department_id = d.id)
+  ->  Seq Scan on employees e  (cost=0.00..20.00 rows=1000 width=36)
+  ->  Hash  (cost=12.00..12.00 rows=400 width=28)
+        ->  Seq Scan on departments d  (cost=0.00..12.00 rows=400 width=28)
+4. Merge Join
+Что делает: Соединяет два набора данных, которые предварительно отсортированы по ключу соединения. Проходит по обоим наборам одновременно, как слияние в сортировке.
+
+Когда используется: Когда оба набора данных уже отсортированы (например, по индексу) или когда сортировка относительно дешева (небольшие объемы).
+
+Пример:
+
+text
+Merge Join  (cost=100.00..200.00 rows=1000 width=64)
+  Merge Cond: (e.department_id = d.id)
+  ->  Index Scan using idx_employees_department_id on employees e  (cost=0.29..40.00 rows=1000 width=36)
+  ->  Index Scan using departments_pkey on departments d  (cost=0.29..20.00 rows=400 width=28)
+5. Sort
+Что делает: Сортирует набор данных по одному или нескольким столбцам.
+
+Когда используется: Когда требуется ORDER BY и нет индекса, предоставляющего нужный порядок, или для операций, требующих сортировки (например, DISTINCT, GROUP BY, Merge Join).
+
+Пример:
+
+text
+Sort  (cost=50.00..52.00 rows=1000 width=36)
+  Sort Key: age
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=1000 width=36)
+6. HashAggregate
+Что делает: Выполняет агрегацию (например, GROUP BY, DISTINCT) с использованием хэш-таблицы. Строит хэш по ключам группировки и вычисляет агрегатные функции.
+
+Когда используется: Часто для GROUP BY, когда данные не отсортированы по ключу группировки и когда ожидается много групп.
+
+Пример:
+
+text
+HashAggregate  (cost=45.00..50.00 rows=1000 width=40)
+  Group Key: department_id
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=1000 width=12)
+7. GroupAggregate
+Что делает: Выполняет агрегацию, предполагая, что входные данные уже отсортированы по ключу группировки. Тогда можно агрегировать на лету, без хэширования.
+
+Когда используется: Когда есть индекс, предоставляющий порядок по ключу группировки, или когда данные уже отсортированы (например, после Sort).
+
+Пример:
+
+text
+GroupAggregate  (cost=0.29..40.00 rows=1000 width=40)
+  Group Key: department_id
+  ->  Index Scan using idx_employees_department_id on employees  (cost=0.29..35.00 rows=1000 width=12)
+8. Limit
+Что делает: Ограничивает количество возвращаемых строк (как LIMIT в SQL).
+
+Когда используется: Когда в запросе есть LIMIT или FETCH FIRST.
+
+Пример:
+
+text
+Limit  (cost=0.29..0.41 rows=1 width=30)
+  ->  Index Scan using employees_pkey on employees  (cost=0.29..8.31 rows=1000 width=30)
+9. Subquery Scan / Subplan
+Что делает: Выполняет подзапрос и обрабатывает его результаты.
+
+Когда используется: Когда подзапрос не может быть преобразован в соединение или когда это необходимо по логике запроса.
+
+10. CTE Scan
+text
+- **Что делает**: Выполняет общее табличное выражение (CTE) и сканирует его результаты.
+- **Когда используется**: Когда в запросе используется `WITH` (CTE).
+11. Materialize
+text
+- **Что делает**: Материализует (сохраняет во временной структуре) результат подзапроса или части запроса, чтобы использовать его несколько раз.
+- **Когда используется**: Когда подзапрос используется несколько раз в запросе (например, в соединениях) или когда это выгодно для производительности.
+12. Unique
+text
+- **Что делает**: Удаляет дубликаты из отсортированного набора данных (например, после `Sort` или `Index Scan` по уникальному индексу).
+- **Когда используется**: Для операций `DISTINCT` или `UNION` (когда данные уже отсортированы).
+13. Result
+text
+- **Что делает**: Возвращает константное выражение или результат без сканирования таблицы (например, `SELECT 1`).
+- **Когда используется**: В простейших запросах без таблиц.
+14. Append
+text
+- **Что делает**: Объединяет результаты нескольких сканирований (например, при использовании `UNION ALL`).
+- **Пример**:
+  ```
+  Append  (cost=0.00..30.00 rows=2000 width=28)
+    ->  Seq Scan on employees_2020  (cost=0.00..10.00 rows=1000 width=28)
+    ->  Seq Scan on employees_2021  (cost=0.00..10.00 rows=1000 width=28)
+  ```
+15. Gather / Gather Merge
+text
+- **Что делает**: Собирает результаты параллельных работ (параллельное выполнение запроса).
+- **Когда используется**: Когда запрос может быть распараллелен (обычно для больших таблиц и если настроено параллельное выполнение).
+16. BitmapAnd / BitmapOr
+text
+- **Что делает**: Комбинирует несколько битовых карт (например, при использовании нескольких индексов по одному объекту).
+- **Когда используется**: При использовании условий `AND` или `OR` по разным индексам на одной таблице.
+Как читать дерево операций:
+План выполнения — это дерево. Каждый узел имеет дочерние узлы (кроме листьев). Дочерние узлы выполняются первыми, и их результаты передаются родительскому узлу.
+
+Пример:
+
+text
+Hash Join  (cost=100.00..200.00 rows=1000 width=64)
+  Hash Cond: (e.department_id = d.id)
+  ->  Seq Scan on employees e  (cost=0.00..50.00 rows=1000 width=36)
+  ->  Hash  (cost=40.00..40.00 rows=1000 width=28)
+        ->  Seq Scan on departments d  (cost=0.00..40.00 rows=1000 width=28)
+Читаем снизу вверх:
+
+Сначала выполняется Seq Scan on departments d (листовой узел).
+
+Затем узел Hash строит хэш-таблицу из результатов сканирования departments.
+
+Параллельно (или после, но в данном случае параллельно, потому что хэш строится из одного дочернего узла) выполняется Seq Scan on employees e.
+
+Наконец, Hash Join соединяет результаты сканирования employees с хэш-таблицей departments.
+
+Советы по анализу:
+Смотрите на стоимость (cost) и строки (rows) на каждом уровне — ищите узлы с наибольшей стоимостью и наибольшим расхождением между ожидаемыми и фактическими строками.
+
+Обращайте внимание на тип операции — знание того, что делает каждая операция, поможет понять, как выполняется запрос.
+
+Помните о порядке выполнения — дерево выполняется снизу вверх, но при параллельных операциях (как в Hash Join выше) дочерние узлы могут выполняться независимо.
+
+Теперь вы знаете основные типы операций в планах PostgreSQL. Практикуйтесь на реальных запросах, чтобы закрепить понимание.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Отлично! Когда будете готовы, проведите эксперимент. А пока расскажу о других типах операций в планах выполнения PostgreSQL.
+
+## **Типы операций (узлов) в планах выполнения PostgreSQL**
+
+### **1. Операции доступа к данным (Scans)**
+Мы уже знаем:
+- **Seq Scan** - последовательное чтение всей таблицы
+- **Index Scan** - чтение через индекс
+- **Index Only Scan** - данные полностью из индекса
+- **Bitmap Heap Scan** + **Bitmap Index Scan** - комбинированный доступ
+
+Добавим:
+- **Tid Scan** (Tuple ID Scan)
+  - Прямой доступ к строкам по физическому адресу (TID)
+  - Используется после подзапросов, возвращающих ctid
+  ```sql
+  EXPLAIN SELECT * FROM employees WHERE ctid = '(0,1)';
+  ```
+
+### **2. Операции соединения (Joins)**
+
+#### **Nested Loop** (Вложенный цикл)
+```sql
+-- Пример
+EXPLAIN SELECT * 
+FROM small_table s 
+JOIN large_table l ON s.id = l.small_id;
+```
+```
+Nested Loop  (cost=0.00..100.50 rows=100 width=60)
+  ->  Seq Scan on small_table s  (cost=0.00..1.50 rows=10 width=30)
+  ->  Seq Scan on large_table l  (cost=0.00..9.00 rows=1000 width=30)
+        Filter: (s.id = small_id)
+```
+**Когда используется**: Когда одна таблица ОЧЕНЬ маленькая (десятки строк)
+
+#### **Hash Join**
+```sql
+EXPLAIN SELECT * 
+FROM employees e 
+JOIN departments d ON e.department_id = d.id;
+```
+```
+Hash Join  (cost=22.50..45.00 rows=1000 width=64)
+  Hash Cond: (e.department_id = d.id)
+  ->  Seq Scan on employees e  (cost=0.00..20.00 rows=1000 width=36)
+  ->  Hash  (cost=12.00..12.00 rows=400 width=28)
+        ->  Seq Scan on departments d  (cost=0.00..12.00 rows=400 width=28)
+```
+**Когда используется**: Для соединения средних/больших таблиц, когда нет подходящих индексов
+
+#### **Merge Join**
+```sql
+EXPLAIN SELECT * 
+FROM employees e 
+JOIN departments d ON e.department_id = d.id
+ORDER BY e.department_id;
+```
+```
+Merge Join  (cost=100.00..200.00 rows=1000 width=64)
+  Merge Cond: (e.department_id = d.id)
+  ->  Index Scan using idx_employees_department_id on employees e
+        (cost=0.29..40.00 rows=1000 width=36)
+  ->  Index Scan using departments_pkey on departments d
+        (cost=0.29..20.00 rows=400 width=28)
+```
+**Когда используется**: Когда обе таблицы уже отсортированы по ключу соединения (по индексу)
+
+### **3. Операции агрегации (Aggregation)**
+
+#### **HashAggregate**
+```sql
+EXPLAIN SELECT department_id, COUNT(*), AVG(salary)
+FROM employees
+GROUP BY department_id;
+```
+```
+HashAggregate  (cost=45.00..50.00 rows=1000 width=40)
+  Group Key: department_id
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=1000 width=12)
+```
+**Как работает**: Создаёт хеш-таблицу для групп
+
+#### **GroupAggregate**
+```sql
+EXPLAIN SELECT department_id, COUNT(*)
+FROM employees
+GROUP BY department_id
+ORDER BY department_id;
+```
+```
+GroupAggregate  (cost=0.29..40.00 rows=1000 width=40)
+  Group Key: department_id
+  ->  Index Scan using idx_employees_department_id on employees
+        (cost=0.29..35.00 rows=1000 width=12)
+```
+**Как работает**: Данные уже отсортированы по ключу группировки (индекс), можно агрегировать на лету
+
+### **4. Операции сортировки**
+
+#### **Sort**
+```sql
+EXPLAIN SELECT * FROM employees ORDER BY name;
+```
+```
+Sort  (cost=50.00..52.00 rows=1000 width=36)
+  Sort Key: name
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=1000 width=36)
+```
+**Важные метрики**:
+- `Sort Method: quicksort Memory` - сортировка в оперативной памяти
+- `Sort Method: external merge Disk` - сортировка на диске (медленно!)
+
+#### **Incremental Sort**
+```sql
+EXPLAIN SELECT * FROM employees 
+ORDER BY department_id, salary;
+```
+```
+Incremental Sort  (cost=100.00..120.00 rows=1000 width=36)
+  Sort Key: department_id, salary
+  Presorted Key: department_id
+  ->  Index Scan using idx_employees_department_id on employees
+        (cost=0.29..40.00 rows=1000 width=36)
+```
+**Когда используется**: Когда данные уже частично отсортированы
+
+### **5. Операции с подзапросами**
+
+#### **Subquery Scan**
+```sql
+EXPLAIN SELECT * FROM 
+  (SELECT * FROM employees WHERE salary > 50000) as high_salary;
+```
+```
+Subquery Scan on high_salary  (cost=20.00..40.00 rows=500 width=36)
+  ->  Seq Scan on employees  (cost=20.00..35.00 rows=500 width=36)
+        Filter: (salary > 50000)
+```
+
+#### **CTE Scan** (Common Table Expression)
+```sql
+EXPLAIN WITH high_salary AS (
+  SELECT * FROM employees WHERE salary > 50000
+)
+SELECT * FROM high_salary;
+```
+```
+CTE Scan on high_salary  (cost=20.00..40.00 rows=500 width=36)
+  CTE high_salary
+    ->  Seq Scan on employees  (cost=20.00..35.00 rows=500 width=36)
+          Filter: (salary > 50000)
+```
+
+### **6. Модифицирующие операции (для INSERT/UPDATE/DELETE)**
+
+#### **Insert**
+```sql
+EXPLAIN INSERT INTO employees(name, age) 
+VALUES ('New', 25);
+```
+```
+Insert on employees  (cost=0.00..0.01 rows=1 width=0)
+  ->  Result  (cost=0.00..0.01 rows=1 width=36)
+```
+
+#### **Update**
+```sql
+EXPLAIN UPDATE employees 
+SET salary = salary * 1.1 
+WHERE department_id = 1;
+```
+```
+Update on employees  (cost=0.29..8.31 rows=1 width=42)
+  ->  Index Scan using idx_employees_department_id on employees
+        (cost=0.29..8.31 rows=1 width=42)
+        Index Cond: (department_id = 1)
+```
+
+#### **Delete**
+```sql
+EXPLAIN DELETE FROM employees 
+WHERE age > 60;
+```
+```
+Delete on employees  (cost=20.00..40.00 rows=100 width=6)
+  ->  Seq Scan on employees  (cost=20.00..35.00 rows=100 width=6)
+        Filter: (age > 60)
+```
+
+### **7. Специальные операции**
+
+#### **Limit** (для LIMIT/OFFSET)
+```sql
+EXPLAIN SELECT * FROM employees LIMIT 10;
+```
+```
+Limit  (cost=0.29..0.41 rows=10 width=36)
+  ->  Index Scan using employees_pkey on employees
+        (cost=0.29..8.31 rows=1000 width=36)
+```
+
+#### **Append** (для UNION ALL)
+```sql
+EXPLAIN SELECT * FROM employees WHERE age < 30
+UNION ALL
+SELECT * FROM employees WHERE salary > 80000;
+```
+```
+Append  (cost=0.00..40.00 rows=600 width=36)
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=300 width=36)
+        Filter: (age < 30)
+  ->  Seq Scan on employees employees_1  (cost=0.00..20.00 rows=300 width=36)
+        Filter: (salary > 80000)
+```
+
+#### **Unique** (для DISTINCT)
+```sql
+EXPLAIN SELECT DISTINCT department_id FROM employees;
+```
+```
+HashAggregate  (cost=25.00..30.00 rows=5 width=4)
+  Group Key: department_id
+  ->  Seq Scan on employees  (cost=0.00..20.00 rows=1000 width=4)
+```
+
+### **8. Параллельные операции (для многопроцессорных систем)**
+
+#### **Gather**
+```sql
+-- Только если настроен parallel_workers
+EXPLAIN SELECT COUNT(*) FROM employees;
+```
+```
+Finalize Aggregate  (cost=15.00..15.01 rows=1 width=8)
+  ->  Gather  (cost=14.88..15.00 rows=2 width=8)
+        Workers Planned: 2
+        ->  Partial Aggregate  (cost=14.88..14.89 rows=1 width=8)
+              ->  Parallel Seq Scan on employees
+                    (cost=0.00..14.50 rows=417 width=0)
+```
+
+#### **Gather Merge**
+```sql
+EXPLAIN SELECT * FROM employees ORDER BY salary;
+```
+```
+Gather Merge  (cost=100.00..150.00 rows=1000 width=36)
+  Workers Planned: 2
+  ->  Sort  (cost=99.00..101.00 rows=500 width=36)
+        Sort Key: salary
+        ->  Parallel Seq Scan on employees
+              (cost=0.00..14.50 rows=500 width=36)
+```
+
+### **9. Операции для партиционированных таблиц**
+
+#### **Append** (для партиций)
+```sql
+-- Если employees партиционирована по годам
+EXPLAIN SELECT * FROM employees 
+WHERE hire_date >= '2023-01-01';
+```
+```
+Append  (cost=0.00..30.00 rows=1000 width=36)
+  ->  Seq Scan on employees_2023  (cost=0.00..15.00 rows=500 width=36)
+        Filter: (hire_date >= '2023-01-01'::date)
+  ->  Seq Scan on employees_2024  (cost=0.00..15.00 rows=500 width=36)
+        Filter: (hire_date >= '2023-01-01'::date)
+```
+
+### **10. Операции для полнотекстового поиска**
+
+#### **Bitmap Heap Scan** с полнотекстовым индексом
+```sql
+CREATE INDEX idx_employees_name_gin ON employees 
+USING gin(to_tsvector('english', name));
+
+EXPLAIN SELECT * FROM employees 
+WHERE to_tsvector('english', name) @@ to_tsquery('john');
+```
+
+## **Как определить, какая операция "плохая":**
+
+### **Красные флаги (требуют внимания):**
+
+1. **Seq Scan на больших таблицах** (>100K строк)
+   - Особенно если `Rows Removed by Filter` > 90%
+
+2. **Sort с использованием диска**
+   ```
+   Sort Method: external merge Disk
+   ```
+   - Использует временные файлы на диске
+   - Медленнее в 10-100 раз
+
+3. **Nested Loop с большими таблицами**
+   - Время выполнения растёт экспоненциально
+
+4. **Hash Join с недостатком памяти**
+   ```
+   Hash Batches: 1024  Batches: 2  Memory Usage: 1GB
+   ```
+   - Использует временные файлы
+
+5. **CTE Materialize, который выполняется многократно**
+   - CTE в PostgreSQL материализуется (кэшируется)
+   - Может быть плохо, если CTE маленький и используется в JOIN
+
+### **Зелёные флаги (хорошие знаки):**
+
+1. **Index Only Scan** - идеально
+2. **Index Scan** для точечных запросов
+3. **HashAggregate** вместо Sort + Unique
+4. **Bitmap Heap Scan** для диапазонных запросов
+5. **Merge Join** для отсортированных данных
+
+## **Пример анализа сложного плана:**
+
+```sql
+EXPLAIN ANALYZE
+SELECT d.name, COUNT(e.id), AVG(e.salary)
+FROM departments d
+LEFT JOIN employees e ON d.id = e.department_id
+WHERE e.salary > 50000 OR e.salary IS NULL
+GROUP BY d.id, d.name
+HAVING COUNT(e.id) > 5
+ORDER BY AVG(e.salary) DESC
+LIMIT 10;
+```
+
+**Что смотреть по порядку:**
+1. Какие JOIN используются и почему?
+2. Есть ли сортировка на диске?
+3. Используются ли индексы?
+4. Сколько строк отбрасывается на фильтрах?
+5. Какая операция самая дорогая по cost?
+
+## **Практическое задание для изучения:**
+
+```sql
+-- 1. Создайте тестовые данные
+CREATE TABLE test_large AS 
+SELECT generate_series(1, 100000) as id, 
+       md5(random()::text) as data;
+
+CREATE TABLE test_small AS
+SELECT generate_series(1, 100) as id,
+       'data_' || generate_series(1, 100) as info;
+
+-- 2. Выполните запросы с разными JOIN
+EXPLAIN ANALYZE SELECT * 
+FROM test_large l 
+JOIN test_small s ON l.id = s.id;
+
+EXPLAIN ANALYZE SELECT * 
+FROM test_large l 
+JOIN test_small s ON l.id % 1000 = s.id;
+
+-- 3. Сравните планы
+```
+
+**Вопросы:**
+1. Какой тип JOIN выберет PostgreSQL в каждом случае?
+2. Почему?
+3. Что будет, если добавить индексы?
+
+Когда будете экспериментировать с разными операциями, вы лучше поймёте, как PostgreSQL оптимизирует запросы и на что смотреть в планах выполнения!
