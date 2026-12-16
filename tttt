@@ -1,0 +1,33 @@
+По выводу ls -la ~ видно главное: распакованные файлы сервера так и лежат в домашней папке — bin, extensions, LICENSE, node, node_modules, out, package.json, product.json. Перенос из прошлого шага не выполнился. Архив vscode-server-linux-x64.tar.gz тоже в ~, размер у него нормальный (~74 МБ).
+
+Сделайте по порядку в терминале (вы уже в ~):
+
+```bash
+ID=c9d7799091713102ada88be140d28b038d1dd7c7
+
+mkdir -p ~/.vscode-server/bin/$ID
+
+mv ~/bin ~/extensions ~/node_modules ~/out ~/LICENSE ~/node ~/package.json ~/product.json \
+   ~/.vscode-server/bin/$ID/
+
+touch ~/.vscode-server/bin/$ID/0
+```
+
+Проверьте, что внутри появились нужные файлы:
+
+```bash
+ls -la ~/.vscode-server/bin/$ID/
+```
+
+Должны быть bin, extensions, node, node_modules, out, LICENSE, package.json, product.json, 0.
+
+После этого можно удалить лишние архивы:
+
+```bash
+rm -f ~/vscode-server-linux-x64.tar.gz
+rm -f ~/.vscode-server/vscode-cli-$ID.tar.gz
+```
+
+И подключайтесь снова из VS Code на Windows через Remote-SSH.
+
+Важно проверить один момент: в приглашении видно, что вы сейчас под пользователем ae.marinkin. VS Code при подключении должен заходить на сервер под этим же пользователем, иначе он будет искать сервер в /home/другого_пользователя/.vscode-server. Если в настройках Remote-SSH у вас указан другой логин (например, msfo17), то файлы нужно переносить в его домашнюю папку, а не в ~ текущего пользователя.
