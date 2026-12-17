@@ -1,0 +1,62 @@
+Понимаю, ситуация непростая, когда всё зависает из-за отсутствия интернета. Это происходит потому, что VS Code пытается автоматически скачать сервер, но не может. Решение — полностью отключить автоматическую загрузку и установить всё вручную.
+
+⚙️ Шаг 1. Отключите автоматическую загрузку в VS Code
+
+На вашем компьютере с Windows откройте настройки VS Code (Ctrl+,), перейдите в режим JSON (иконка {} в правом верхнем углу) и добавьте следующие строки:
+
+```json
+"remote.SSH.useLocalServer": false,
+"remote.SSH.useExecServer": false,
+"remote.SSH.localServerDownload": "always"
+```
+
+Сохраните файл.
+
+📥 Шаг 2. Скачайте необходимые архивы
+
+На машине с интернетом вам нужно скачать два файла, подставив ваш ID коммита c9d7799091713102ada88be140d28b038d1dd7c7:
+
+1. Сервер: https://update.code.visualstudio.com/commit:c9d7799091713102ada88be140d28b038d1dd7c7/server-linux-x64/stable
+   (сохраните как vscode-server-linux-x64.tar.gz)
+2. CLI-клиент: https://update.code.visualstudio.com/commit:c9d7799091713102ada88be140d28b038d1dd7c7/cli-alpine-x64/stable
+   (сохраните как vscode-cli-alpine-x64.tar.gz)
+
+📂 Шаг 3. Подготовьте сервер
+
+Удалите старые папки, которые могли остаться от предыдущих попыток, чтобы избежать конфликтов:
+
+```bash
+rm -rf ~/.vscode-server
+```
+
+🛠️ Шаг 4. Распакуйте архивы на сервере
+
+Перенесите оба архива на сервер и выполните команды по порядку (замените $COMMIT_ID на ваш ID коммита):
+
+```bash
+# 1. Создаем нужные директории
+mkdir -p ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server
+mkdir -p ~/.vscode-server/bin/$COMMIT_ID
+
+# 2. Распаковываем сервер в новую директорию для CLI
+tar -xvzf vscode-server-linux-x64.tar.gz --strip-components 1 -C ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server
+
+# 3. Распаковываем сервер в старую директорию (для совместимости)
+tar -xvzf vscode-server-linux-x64.tar.gz --strip-components 1 -C ~/.vscode-server/bin/$COMMIT_ID
+
+# 4. Создаем файл-маркер
+touch ~/.vscode-server/bin/$COMMIT_ID/0
+
+# 5. Распаковываем CLI-клиент и переименовываем его
+tar -xzf vscode-cli-alpine-x64.tar.gz
+mv code ~/.vscode-server/code-$COMMIT_ID
+
+# 6. Создаем файл-маркер для CLI
+cp vscode-cli-alpine-x64.tar.gz ~/.vscode-server/vscode-cli-$COMMIT_ID.tar.gz.done
+```
+
+🚀 Шаг 5. Подключайтесь
+
+После выполнения всех команд перезапустите VS Code на Windows и попробуйте подключиться снова. Теперь он должен найти все необходимые файлы на сервере и пропустить шаг скачивания.
+
+Если на каком-то из шагов возникнут ошибки, пришлите их текст — посмотрим, что можно сделать.
