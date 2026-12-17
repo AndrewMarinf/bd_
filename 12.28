@@ -1,0 +1,48 @@
+Хорошо, что вы начали заново — так будет проще. Файл vscode-cli-c9d7799091713102ada88be140d28b038d1dd7c7.tar.gz, который появился в ~/.vscode-server, — это не сервер, а CLI-клиент, который VS Code пытается использовать для запуска. Чтобы всё заработало без интернета, нужно вручную разложить два архива: сервер и CLI.
+
+📥 Шаг 1. Скачайте два архива на машине с интернетом
+
+Используйте ваш ID коммита c9d7799091713102ada88be140d28b038d1dd7c7:
+
+· Сервер: https://update.code.visualstudio.com/commit:c9d7799091713102ada88be140d28b038d1dd7c7/server-linux-x64/stable (сохраните как vscode-server-linux-x64.tar.gz)
+· CLI-клиент: https://update.code.visualstudio.com/commit:c9d7799091713102ada88be140d28b038d1dd7c7/cli-alpine-x64/stable (сохраните как vscode-cli-alpine-x64.tar.gz)
+
+⚙️ Шаг 2. Отключите автоматическую загрузку в VS Code
+
+На компьютере с Windows откройте настройки VS Code (Ctrl+,), перейдите в режим JSON и добавьте:
+
+```json
+"remote.SSH.useLocalServer": false,
+"remote.SSH.useExecServer": false
+```
+
+Это предотвратит попытки VS Code скачать что-либо в фоновом режиме.
+
+🛠️ Шаг 3. Распакуйте архивы на сервере
+
+Перенесите оба архива на сервер (например, в домашнюю папку ~/) и выполните команды по порядку. Замените $COMMIT_ID на c9d7799091713102ada88be140d28b038d1dd7c7.
+
+```bash
+# 1. Создаем директории для сервера (оба пути для совместимости)
+mkdir -p ~/.vscode-server/bin/$COMMIT_ID
+mkdir -p ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server
+
+# 2. Распаковываем сервер в старую директорию
+tar -xvzf ~/vscode-server-linux-x64.tar.gz -C ~/.vscode-server/bin/$COMMIT_ID --strip-components=1
+
+# 3. Распаковываем сервер в новую директорию (для CLI-режима)
+tar -xvzf ~/vscode-server-linux-x64.tar.gz -C ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server --strip-components=1
+
+# 4. Создаем файл-маркер
+touch ~/.vscode-server/bin/$COMMIT_ID/0
+
+# 5. Распаковываем CLI-клиент и переименовываем его
+tar -xzf ~/vscode-cli-alpine-x64.tar.gz -C ~/
+mv ~/code ~/.vscode-server/code-$COMMIT_ID
+```
+
+🚀 Шаг 4. Подключайтесь
+
+После этого перезапустите VS Code на Windows и попробуйте подключиться снова. Сервер должен найти готовые файлы и пропустить скачивание.
+
+Если на каком-то из шагов возникнет ошибка (например, tar: ... not found), напишите, что именно не получилось, — подскажу, как исправить.
