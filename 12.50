@@ -1,0 +1,35 @@
+Вы загрузили оба необходимых архива в папку ~/.vscode-server. Теперь нужно выполнить два ключевых действия: распаковать серверный архив в новую структуру каталогов и создать файл-маркер для CLI. VS Code версий 1.82+ ожидает сервер именно по пути cli/servers/Stable-<COMMIT_ID>/server, а старый вариант с bin/<COMMIT_ID> больше не используется.
+
+Выполните эти команды в терминале SSH на сервере.
+
+📂 Шаг 1: Распакуйте сервер в правильный каталог
+
+Создайте нужную структуру папок и распакуйте в неё ваш vscode-server-linux-x64.tar.gz:
+
+```bash
+COMMIT_ID="c9d77990917f3102ada88be140d28b036cl1ad7c7"
+mkdir -p ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server
+tar -xvzf ~/.vscode-server/vscode-server-linux-x64.tar.gz --strip-components=1 -C ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server
+```
+
+Флаг --strip-components=1 обязателен, иначе внутри папки server появится лишняя вложенная директория.
+
+🛠️ Шаг 2: Создайте файл-маркер для CLI
+
+VS Code также ожидает наличие специального файла .done для компонента CLI. Ваш архив vscode-cli-...tar.gz нужно переименовать, добавив расширение .done:
+
+```bash
+mv ~/.vscode-server/vscode-cli-c9d77990917f3102ada88be140d28b036cl1ad7c7.tar.gz ~/.vscode-server/vscode-cli-$COMMIT_ID.tar.gz.done
+```
+
+Если после этого VS Code всё ещё будет запрашивать vscode-server.tar.gz, вы можете создать пустой файл-маркер и для него:
+
+```bash
+touch ~/.vscode-server/vscode-server.tar.gz.done
+```
+
+🔄 Шаг 3: Переподключитесь
+
+После выполнения этих команд запустите VS Code на Windows и снова попробуйте подключиться через Remote-SSH. Теперь сервер должен обнаружить все необходимые файлы и пропустить этап скачивания.
+
+Если подключение всё ещё не происходит, проверьте, что внутри каталога ~/.vscode-server/cli/servers/Stable-$COMMIT_ID/server лежат файлы node, out, package.json и папка bin, и убедитесь, что COMMIT_ID в точности совпадает с тем, что указан в вашем локальном VS Code (Help → About).
